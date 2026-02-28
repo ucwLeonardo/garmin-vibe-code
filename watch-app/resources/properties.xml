@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<properties>
+    <property id="serverUrl" type="string">https://your-ngrok-url.ngrok-free.app</property>
+    <property id="authToken" type="string">your-token-here</property>
+</properties>

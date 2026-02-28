@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<strings>
+    <string id="AppName">VibeCode</string>
+    <string id="Waiting">Waiting...</string>
+    <string id="Ready">Ready for prompts</string>
+    <string id="Approved">APPROVED</string>
+    <string id="Denied">DENIED</string>
+    <string id="Footer">SEL=OK  BACK=Deny</string>
+</strings>

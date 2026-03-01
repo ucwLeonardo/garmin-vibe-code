@@ -4,6 +4,7 @@ using Toybox.WatchUi;
 enum ViewState {
     STATE_IDLE,
     STATE_PROMPT,
+    STATE_SELECTION,
     STATE_CONFIRMED
 }
 
@@ -16,7 +17,20 @@ class VibeCodeView extends WatchUi.View {
     var scrollOffset as Number = 0;
     var confirmTimer as Toybox.Timer.Timer?;
 
-    // Wrap text into lines that fit within maxWidth pixels
+    // Queue tracking
+    var promptQueue as Array<Dictionary> = [];
+    var currentQueueIndex as Number = 0;
+    var queueCount as Number = 0;
+
+    // Session/agent identity
+    var sessionName as String = "";
+    var agentType as String = "";
+
+    // Selection navigation
+    var promptType as String = "permission";
+    var selectionOptions as Array<String> = [];
+    var selectedOptionIndex as Number = 0;
+
     hidden var cachedLines as Array<String>?;
 
     function initialize() {
@@ -40,6 +54,9 @@ class VibeCodeView extends WatchUi.View {
             case STATE_PROMPT:
                 drawPrompt(dc, w, h);
                 break;
+            case STATE_SELECTION:
+                drawSelection(dc, w, h);
+                break;
             case STATE_CONFIRMED:
                 drawConfirmed(dc, w, h);
                 break;
@@ -60,9 +77,17 @@ class VibeCodeView extends WatchUi.View {
         var headerH = 28;
         var footerH = 20;
 
-        // Header: tool name
+        // Header: session:agent + queue position
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        var headerLabel = "[" + sessionName + ":" + agentType + "]";
+        if (queueCount > 1) {
+            headerLabel = headerLabel + " " + (currentQueueIndex + 1) + "/" + queueCount;
+        }
+        dc.drawText(margin, 1, Graphics.FONT_XTINY, headerLabel, Graphics.TEXT_JUSTIFY_LEFT);
+
+        // Tool name
         dc.setColor(Graphics.COLOR_BLUE, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, 2, Graphics.FONT_SMALL, toolName, Graphics.TEXT_JUSTIFY_CENTER);
+        dc.drawText(w / 2, 14, Graphics.FONT_XTINY, toolName, Graphics.TEXT_JUSTIFY_CENTER);
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawLine(margin, headerH, w - margin, headerH);
 
@@ -91,11 +116,64 @@ class VibeCodeView extends WatchUi.View {
         dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
         dc.drawLine(margin, h - footerH, w - margin, h - footerH);
         dc.setColor(Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
-        dc.drawText(w / 2, h - footerH + 1, Graphics.FONT_XTINY, "SEL=OK  BACK=Deny", Graphics.TEXT_JUSTIFY_CENTER);
+        var footerText = "SEL=OK  BACK=Deny";
+        if (queueCount > 1) {
+            footerText = "SEL=OK  BACK=Deny  M=Next";
+        }
+        dc.drawText(w / 2, h - footerH + 1, Graphics.FONT_XTINY, footerText, Graphics.TEXT_JUSTIFY_CENTER);
+    }
+
+    hidden function drawSelection(dc as Dc, w as Number, h as Number) as Void {
+        var margin = 4;
+        var lineH = 18;
+        var headerH = 16;
+        var questionH = 20;
+        var footerH = 20;
+
+        // Header: session:agent
+        dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+        var headerLabel = "[" + sessionName + ":" + agentType + "]";
+        if (queueCount > 1) {
+            headerLabel = headerLabel + " " + (currentQueueIndex + 1) + "/" + queueCount;
+        }
+        dc.drawText(margin, 1, Graphics.FONT_XTINY, headerLabel, Graphics.TEXT_JUSTIFY_LEFT);
+
+        // Question text
+        dc.setColor(Graphics.COLOR_WHITE, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(margin, headerH, Graphics.FONT_XTINY, summary, Graphics.TEXT_JUSTIFY_LEFT);
+        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawLine(margin, headerH + questionH, w - margin, headerH + questionH);
+
+        // Options list
+        var optionsStartY = headerH + questionH + 2;
+        var maxVisible = (h - optionsStartY - footerH) / lineH;
+        var startIdx = 0;
+
+        // Scroll options if needed
+        if (selectedOptionIndex >= maxVisible) {
+            startIdx = selectedOptionIndex - maxVisible + 1;
+        }
+
+        for (var i = startIdx; i < selectionOptions.size() && (i - startIdx) < maxVisible; i++) {
+            var y = optionsStartY + (i - startIdx) * lineH;
+            if (i == selectedOptionIndex) {
+                dc.setColor(Graphics.COLOR_CYAN, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(margin, y, Graphics.FONT_XTINY, "> " + selectionOptions[i], Graphics.TEXT_JUSTIFY_LEFT);
+            } else {
+                dc.setColor(Graphics.COLOR_LT_GRAY, Graphics.COLOR_TRANSPARENT);
+                dc.drawText(margin + 12, y, Graphics.FONT_XTINY, selectionOptions[i], Graphics.TEXT_JUSTIFY_LEFT);
+            }
+        }
+
+        // Footer
+        dc.setColor(Graphics.COLOR_DK_GRAY, Graphics.COLOR_TRANSPARENT);
+        dc.drawLine(margin, h - footerH, w - margin, h - footerH);
+        dc.setColor(Graphics.COLOR_GREEN, Graphics.COLOR_TRANSPARENT);
+        dc.drawText(w / 2, h - footerH + 1, Graphics.FONT_XTINY, "SEL=Pick  BACK=Cancel", Graphics.TEXT_JUSTIFY_CENTER);
     }
 
     hidden function drawConfirmed(dc as Dc, w as Number, h as Number) as Void {
-        var isApproved = confirmText.equals("APPROVED");
+        var isApproved = confirmText.equals("APPROVED") || confirmText.equals("SELECTED");
         dc.setColor(isApproved ? Graphics.COLOR_GREEN : Graphics.COLOR_RED, Graphics.COLOR_TRANSPARENT);
         dc.drawText(w / 2, h / 2 - 12, Graphics.FONT_MEDIUM, confirmText, Graphics.TEXT_JUSTIFY_CENTER);
     }
@@ -127,7 +205,6 @@ class VibeCodeView extends WatchUi.View {
                     if (current.length() > 0) {
                         result.add(current);
                     }
-                    // If a single word is too long, just add it (it'll be clipped)
                     current = word;
                 }
             }
@@ -155,13 +232,32 @@ class VibeCodeView extends WatchUi.View {
         return result;
     }
 
-    function showPrompt(id as String, tool as String, sum as String) as Void {
-        promptId = id;
-        toolName = tool;
-        summary = sum;
+    function showPrompt(queue as Array<Dictionary>, index as Number) as Void {
+        promptQueue = queue;
+        currentQueueIndex = index;
+        queueCount = queue.size();
+
+        var current = queue[index] as Dictionary;
+        promptId = current.get("id") as String;
+        toolName = current.get("tool_name") as String;
+        summary = current.get("summary") as String;
+        sessionName = current.get("session_name") as String;
+        agentType = current.get("agent_type") as String;
+        promptType = current.get("prompt_type") as String;
+
         scrollOffset = 0;
         cachedLines = null;
-        state = STATE_PROMPT;
+
+        if (promptType != null && promptType.equals("selection")) {
+            selectionOptions = current.get("options") as Array<String>;
+            if (selectionOptions == null) {
+                selectionOptions = [];
+            }
+            selectedOptionIndex = 0;
+            state = STATE_SELECTION;
+        } else {
+            state = STATE_PROMPT;
+        }
         WatchUi.requestUpdate();
     }
 
@@ -193,5 +289,19 @@ class VibeCodeView extends WatchUi.View {
     function scrollDown() as Void {
         scrollOffset += 1;
         WatchUi.requestUpdate();
+    }
+
+    function moveSelectionUp() as Void {
+        if (selectedOptionIndex > 0) {
+            selectedOptionIndex -= 1;
+            WatchUi.requestUpdate();
+        }
+    }
+
+    function moveSelectionDown() as Void {
+        if (selectionOptions != null && selectedOptionIndex < selectionOptions.size() - 1) {
+            selectedOptionIndex += 1;
+            WatchUi.requestUpdate();
+        }
     }
 }

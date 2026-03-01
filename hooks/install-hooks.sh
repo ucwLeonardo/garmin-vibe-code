@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# Merges the VibeCode PermissionRequest hook into ~/.claude/settings.json
+# Merges VibeCode hooks into ~/.claude/settings.json
+#   - PermissionRequest → permission-hook.py
+#   - SubagentStart     → subagent-tracker.py
 set -euo pipefail
 
 SETTINGS_FILE="$HOME/.claude/settings.json"
-HOOK_SCRIPT="$(cd "$(dirname "$0")" && pwd)/permission-hook.py"
+HOOKS_DIR="$(cd "$(dirname "$0")" && pwd)"
 
-if [ ! -f "$HOOK_SCRIPT" ]; then
-  echo "ERROR: cannot find $HOOK_SCRIPT" >&2
-  exit 1
-fi
+PERMISSION_HOOK="$HOOKS_DIR/permission-hook.py"
+SUBAGENT_HOOK="$HOOKS_DIR/subagent-tracker.py"
+
+for f in "$PERMISSION_HOOK" "$SUBAGENT_HOOK"; do
+  if [ ! -f "$f" ]; then
+    echo "ERROR: cannot find $f" >&2
+    exit 1
+  fi
+done
 
 mkdir -p "$(dirname "$SETTINGS_FILE")"
 
@@ -19,37 +26,36 @@ else
   SETTINGS='{}'
 fi
 
-# Build the hook entry
-HOOK_CMD="python3 $HOOK_SCRIPT"
-HOOK_ENTRY=$(cat <<EOJSON
-{
-  "type": "command",
-  "command": "$HOOK_CMD"
-}
-EOJSON
-)
-
 # Use python3 (stdlib) to merge — avoids jq dependency
 python3 -c "
 import json, sys
 
 settings = json.loads(sys.argv[1])
-entry = json.loads(sys.argv[2])
+hooks_to_install = json.loads(sys.argv[2])
 
 hooks = settings.setdefault('hooks', {})
-pr_hooks = hooks.setdefault('PermissionRequest', [])
 
-# Avoid duplicates
-for existing in pr_hooks:
-    if existing.get('command') == entry['command']:
-        print('Hook already installed.')
-        sys.exit(0)
+for event_name, command in hooks_to_install:
+    event_hooks = hooks.setdefault(event_name, [])
+    entry = {'type': 'command', 'command': command}
 
-pr_hooks.append(entry)
+    # Avoid duplicates
+    already = False
+    for existing in event_hooks:
+        if existing.get('command') == command:
+            already = True
+            break
+
+    if already:
+        print(f'{event_name} hook already installed.')
+    else:
+        event_hooks.append(entry)
+        print(f'{event_name} hook installed.')
 
 with open(sys.argv[3], 'w') as f:
     json.dump(settings, f, indent=2)
     f.write('\n')
-
-print('Hook installed successfully.')
-" "$SETTINGS" "$HOOK_ENTRY" "$SETTINGS_FILE"
+" "$SETTINGS" "[
+  [\"PermissionRequest\", \"python3 $PERMISSION_HOOK\"],
+  [\"SubagentStart\", \"python3 $SUBAGENT_HOOK\"]
+]" "$SETTINGS_FILE"

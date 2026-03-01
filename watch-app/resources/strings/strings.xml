@@ -5,5 +5,9 @@
     <string id="Ready">Ready for prompts</string>
     <string id="Approved">APPROVED</string>
     <string id="Denied">DENIED</string>
-    <string id="Footer">SEL=OK  BACK=Deny</string>
+    <string id="Selected">SELECTED</string>
+    <string id="Cancelled">CANCELLED</string>
+    <string id="FooterPermission">SEL=OK  BACK=Deny</string>
+    <string id="FooterPermissionQueue">SEL=OK  BACK=Deny  M=Next</string>
+    <string id="FooterSelection">SEL=Pick  BACK=Cancel</string>
 </strings>

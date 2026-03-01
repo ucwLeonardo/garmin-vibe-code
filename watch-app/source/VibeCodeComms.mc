@@ -4,6 +4,9 @@ using Toybox.Communications;
 using Toybox.WatchUi;
 
 module VibeCodeComms {
+    // Track the last displayed prompt ID to detect genuinely new prompts
+    var lastAlertedId as String = "";
+
     function getServerUrl() as String {
         return Application.Properties.getValue("serverUrl") as String;
     }
@@ -34,33 +37,32 @@ module VibeCodeComms {
             return;
         }
 
-        var id = data.get("id") as String;
-        var toolName = data.get("tool_name") as String;
-        var summary = data.get("summary") as String;
-
-        if (id == null || toolName == null) {
+        var queue = data.get("queue") as Array<Dictionary>;
+        if (queue == null || queue.size() == 0) {
             return;
         }
 
-        // Find the view and show the prompt
-        var app = Application.getApp() as VibeCodeApp;
+        // Alert only on genuinely new prompts (first item in queue changed)
+        var firstId = (queue[0] as Dictionary).get("id") as String;
+        if (firstId != null && !firstId.equals(lastAlertedId)) {
+            lastAlertedId = firstId;
+            // Strong vibration pattern: 500ms-200ms pause-500ms
+            if (Attention has :vibrate) {
+                Attention.vibrate([
+                    new Attention.VibeProfile(100, 500),
+                    new Attention.VibeProfile(0, 200),
+                    new Attention.VibeProfile(100, 500)
+                ]);
+            }
+            if (Attention has :playTone) {
+                Attention.playTone(Attention.TONE_KEY);
+            }
+        }
+
+        // Show the first prompt (user can cycle with MENU)
         var view = WatchUi.getCurrentView() as VibeCodeView;
         if (view != null && view has :showPrompt) {
-            // Only alert if this is a new prompt (not already displayed)
-            if (!view.promptId.equals(id)) {
-                // Strong vibration pattern: 500ms-200ms pause-500ms
-                if (Attention has :vibrate) {
-                    Attention.vibrate([
-                        new Attention.VibeProfile(100, 500),
-                        new Attention.VibeProfile(0, 200),
-                        new Attention.VibeProfile(100, 500)
-                    ]);
-                }
-                if (Attention has :playTone) {
-                    Attention.playTone(Attention.TONE_KEY);
-                }
-            }
-            view.showPrompt(id, toolName, summary != null ? summary : "");
+            view.showPrompt(queue, 0);
         }
     }
 
@@ -81,7 +83,45 @@ module VibeCodeComms {
         Communications.makeWebRequest(url, payload, options, method(:onRespondResponse));
     }
 
+    function sendSelectionResponse(promptId as String, selectedLabel as String) as Void {
+        var url = getServerUrl() + "/api/respond";
+        var payload = {
+            "id" => promptId,
+            "decision" => "allow",
+            "selected_option" => selectedLabel
+        };
+        var options = {
+            :method => Communications.HTTP_REQUEST_METHOD_POST,
+            :headers => {
+                "Content-Type" => "application/json",
+                "Authorization" => "Bearer " + getAuthToken()
+            },
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        };
+        Communications.makeWebRequest(url, payload, options, method(:onRespondResponse));
+    }
+
+    function sendKeystroke(action as String) as Void {
+        var url = getServerUrl() + "/api/keystroke";
+        var payload = {
+            "action" => action
+        };
+        var options = {
+            :method => Communications.HTTP_REQUEST_METHOD_POST,
+            :headers => {
+                "Content-Type" => "application/json",
+                "Authorization" => "Bearer " + getAuthToken()
+            },
+            :responseType => Communications.HTTP_RESPONSE_CONTENT_TYPE_JSON
+        };
+        Communications.makeWebRequest(url, payload, options, method(:onKeystrokeResponse));
+    }
+
     function onRespondResponse(responseCode as Number, data as Dictionary or Null) as Void {
         // Response sent — nothing to do. View already shows confirmation.
+    }
+
+    function onKeystrokeResponse(responseCode as Number, data as Dictionary or Null) as Void {
+        // Keystroke sent — nothing to do.
     }
 }
